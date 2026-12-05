@@ -1,0 +1,21 @@
+# 固定周课表模板：复制为 timetable.yaml 后修改，或用 python main.py --import-timetable 课表.docx 自动生成，
+# 也可以在网页配置台（python web_ui.py）里增删。上课时间内的讲座一律不报（前后各加 timetable.buffer_minutes 缓冲）。
+# 学期第 1 周周一的日期在 config.yaml 的 timetable.semester_start 中设置。
+
+periods:              # 节次 -> 时间，按本校作息填写
+  1: "08:00-09:30"
+  2: "09:50-12:10"
+  3: "13:30-15:00"
+  4: "15:20-17:40"
+  5: "18:30-21:35"
+
+classes:
+  - name: 高等数学
+    weekday: 1        # 1=周一 ... 7=周日
+    periods: [1]      # 第几节，可多节，如 [3, 4]
+    weeks: "1-16"     # 教学周，如 "4-12,15-16"；留空 = 每周都上
+    place: ""         # 地点（可选）
+  - name: 大学英语
+    weekday: 3
+    periods: [3]
+    weeks: "1-16"

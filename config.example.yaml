@@ -1,0 +1,142 @@
+# 复制为 config.yaml 后修改。密码 / Cookie 用环境变量 UIBE_PASSWORD / UIBE_COOKIE 提供，或运行时输入。
+
+site:
+  base_url: https://ea.uibe.edu.cn
+
+auth:
+  method: auto      # auto(cookie -> cas -> password) / cookie / cas（统一身份认证，推荐） / password（成长惠园本地账号，目前会被验证码拦截）
+  username: ""      # 学号，也可用环境变量 UIBE_USERNAME
+  cookie: ""        # 遇到验证码时：浏览器登录后复制 Cookie 填这里或设 UIBE_COOKIE
+
+me:
+  college: ""       # 本人学院，如 "金融学院"；课程限定学院时用于过滤
+
+# 直接报名时段：priority > 0，越大越优先；课程需完全落在时段内。负数表示该时段不报。
+# 不在这些时段内（且不与上课冲突）的课程需要你审批，见下方 approval。
+# weekdays: 1=周一 ... 7=周日；start/end: 每天的时间范围；date_from/date_to: 日期范围
+# 以下为示例时段，使用前请按自己的空余时间修改
+time_preferences:
+  - name: 周一/二/四上午
+    priority: 3
+    weekdays: [1, 2, 4]
+    end: "12:10"
+  - name: 周四下午
+    priority: 2
+    weekdays: [4]
+    start: "12:10"
+    end: "18:30"
+  - name: 周末全天
+    priority: 2
+    weekdays: [6, 7]
+
+# 课表：上课时间内的课程一律不报。课程列表在 timetable.yaml（复制 timetable.example.yaml，
+# 或 python main.py --import-timetable 课表.docx 生成，或在网页配置台编辑）
+# 后台运行中修改 config.yaml / timetable.yaml，下一轮扫描前自动生效，无需重启
+timetable:
+  file: timetable.yaml
+  semester_start: ""         # 第 1 周周一的日期，如 2026-09-07。未设置时所有课按每周都上处理（更保守）
+  buffer_minutes: 15         # 讲座起止前后各预留的赶场缓冲（分钟）
+
+# 动态时间层：固定课表之外的临时占用/释放与外部日历，作为额外冲突源
+schedule:
+  ics_urls: []               # 外部 .ics 日历订阅链接，作为额外冲突源；留空则不启用。读取一次性日程（VEVENT）与带开始时间的待办（VTODO），不支持每周重复事件
+  temp_overrides_file: temp_overrides.yaml   # 临时规则文件（网页配置台与邮件指令都会写入）
+  enrolled_file: enrolled.json               # "已报名未开讲"快照（守护进程每轮写入，网页端用于冲突拦截）
+  ics_cache_dir: cache/ics                   # .ics 拉取后的本地缓存目录
+  ics_timeout: 5             # 拉取 .ics 的超时（秒）
+
+# 邮件指令：给自己发标题或正文为"屏蔽 12-05 09:00-11:00 面试" / "释放 12-07 15:20-17:40"的邮件（正文可多行），
+# 写入 temp_overrides.yaml 并回信确认。后台进程（--daemon）开启时自动轮询；不用后台时可单独运行 python mail_listener.py
+mail_listener:
+  enabled: true              # false = 不处理"屏蔽/释放"邮件
+  poll_minutes: 3            # 每隔几分钟检查一次收件箱
+  # 发件人白名单复用 notify.email.allowed_senders（默认 = notify.email.to，即你自己）
+
+# 审批：以下课程先登记为"待审批"，同意后才报名：不在直接报名时段内的、时长超过 max_hours 的、跨天活动、与上课冲突的先修课程
+approval:
+  enabled: true
+  max_hours: 3                    # 活动时长超过该值的一律审批（包括先修课程）
+  flexible_needs_approval: true   # 跨天活动（MOOC、打卡等）也需要审批
+  file: approvals.json
+  remind_before_minutes: 120      # 待审批课程在报名开始/截止前多少分钟再提醒一次
+
+rules:
+  # ---- 排序规则链：从上到下依次比较，前一条分不出高下才看下一条；不在列表里 = 关闭（网页配置台可开关、上下移动）
+  #   prereq        先修课程（关键词见 priority_keywords）：最高优先，忽略筛选与各种上限；有则固定第一位
+  #   gap           所属平台学分还没达标的优先
+  #   efficiency    学分效率 = 学分 / 投入小时，高的优先
+  #   preferred     开课部门属于 prefer_departments 或标题含 prefer_keywords 的优先
+  #   fit           讲座所在上午/下午/晚上，当天原本就有课的优先
+  #   time_priority time_preferences 的权重（只影响排序；直接报名还是审批仍由 time_preferences 决定）
+  #   credits       学分多的优先        start   开始早的优先
+  # 可选（默认关闭）：small_class 小班优先、online 线上讲座优先、class_day 有课日优先（= 无课日降权）
+  rule_chain: [prereq, gap, efficiency, preferred, fit, time_priority, credits, start]
+  small_class_capacity: 30                      # small_class：报名上限不超过该人数算小班
+  online_keywords: ["线上", "腾讯会议", "直播"]   # online：标题含这些词算线上讲座（抓取里没有地点字段，只看标题）
+  # ---- 扩展筛选：命中即不报（先修课程不受影响）；0 / 空列表 = 关闭
+  exclude_departments: []          # 开课部门含这些词的不报
+  after_target: keep               # 平台学分达标后：keep = 仍可报但排在后面（补选修/上级平台）；skip = 不再报该平台
+  max_per_day: 0                   # 每天最多报名几场（含已报名的；跨天活动不计）
+  max_per_week: 0                  # 每周（周一到周日）最多报名几场
+  min_credits: 0                   # 学分低于该值的不报，如 0.2
+  free_day_min_credits_per_hour: 0 # 课表全天无课的日子（按教学周），只报学分效率不低于该值的，如 0.15
+  confirm_keywords: []             # 标题含这些词的转人工审批（含先修课程），如 ["选拔", "限大三", "自带电脑"]
+  # 标题或所属平台含这些词的课程：最高优先，忽略下面所有限制（仍需"报名中"且本人学院可报）；与上课冲突或超时长时需审批
+  priority_keywords: ["先修课程"]
+  # 学分类型按"所属平台"划分。1 = 只看一级平台（"通识教育平台 / 社会科学" 算 "通识教育平台"）；0 = 完整路径
+  category_level: 1
+  max_per_category: 1        # 同一类型（进行中的报名）最多几门
+  category_limits: {}        # 单独覆盖，如 {"通识教育平台": 2}
+  # 分够了自动停止：学分 = 学分统计已修 + 进行中已报名课程。课程所在平台及其上级（如 校园活动类）、选修学分都够了就不再报；
+  # 全部够了（志愿服务除外）整体停止报名并邮件通知一次。先修课程学分够了以后按普通课程处理
+  stop_when_enough: true
+  credit_targets: {}  # 按名称覆盖学分统计中的最低要求（如 {"实践创新平台": 1.0}）
+  # 满足上面所有规则的课程中，开课部门或标题关键词命中这些的优先报名
+  prefer_departments: []     # 如 ["中国金融学院"]
+  prefer_keywords: []        # 如 ["金融", "计算机"]；标题含这些词的讲座与 prefer_departments 同等优先
+  exclude_keywords: []       # 标题含这些词的不报，如 ["宣讲会", "招聘", "仅限研究生", "大四"]
+  exclude_platforms: []      # 所属平台含这些词的不报，如 ["国际培养平台"]
+  min_credits_per_hour: 0    # 低于该学分效率（分/小时）的不报
+  max_duration_hours: 0      # 投入小时超过该值的不报，0 = 不限
+  # 学分效率 = 学分 / 投入小时。活动时间跨度超过 max_session_hours 的（MOOC、打卡、学分补录等；单日全天活动不算）
+  # 不按跨度算，而按 long_activity_hours 估算，且不参与时间冲突判断
+  max_session_hours: 12
+  long_activity_hours: 2
+  hours_overrides: {}        # 按标题关键词指定投入小时，如 {"心理健康知识MOOC": 4}
+
+run:
+  dry_run: true              # true 只打印不报名；确认无误后改 false 或使用 --live
+  poll_interval: 1800        # 后台模式拉取课程的间隔（秒），用于发现新发布的课程
+  snipe_interval: 0.5        # 开放时刻抢报的请求间隔（秒）
+  snipe_window: 120          # 开放后集中抢报多久（秒），之后改为每 15 秒完整重试，最多 30 分钟
+  offline_hours: ["00:00", "08:00"]  # 电脑每天关机的时段：期间开放的报名会提前通知，审批提醒提前到关机前
+  request_interval: 1.5      # 每次请求最小间隔（秒）
+  max_pages: 10              # 课程列表最多翻几页（每页 20 条）
+  max_enroll_per_run: 5      # 每轮最多报名数（先修课程不计入）
+  state_file: state.json     # 报名记录
+  probe_dir: _probe          # --probe 保存页面的目录
+  log_file: logs/enroll.log  # 后台模式日志
+
+# 通知（手机推送）。channels 可多选：email / serverchan / pushplus / bark；留空只写日志。
+# 密钥不写在这里，用 python main.py --save-secret 名称 保存：
+#   email -> smtp_password（QQ 邮箱"授权码"，不是 QQ 密码）；serverchan -> serverchan_key；
+#   pushplus -> pushplus_token；bark -> bark_key
+# 网络：学校网站只能在校园网访问。auto = 绕过系统代理直连，不通再试系统代理；direct = 只直连；system = 只走系统代理
+# 开着 TUN 时程序无法绕过，需在代理软件里把 uibe.edu.cn 设为直连，运行 --check-network 检查
+network:
+  mode: auto
+
+notify:
+  channels: []
+  approval_poll_minutes: 5        # 开启 email.reply_approval 时，每隔几分钟检查一次邮件回复
+  email:
+    user: ""                      # 如 123456@qq.com，用于发通知和接收审批回复
+    to: ""                        # 接收通知的邮箱，默认同 user
+    reply_approval: false         # true = 允许回复邮件审批；默认只接收通知，审批在电脑上 --review
+    allowed_senders: []           # 允许审批的发件邮箱，默认同 to
+    smtp_host: smtp.qq.com
+    smtp_port: 465
+    imap_host: imap.qq.com
+    imap_port: 993
+  bark:
+    url: https://api.day.app
